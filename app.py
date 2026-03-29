@@ -6,11 +6,12 @@ from flask import Flask, jsonify, request
 from data_pb2 import AccountPersonalShowInfo
 from google.protobuf.json_format import MessageToDict
 import uid_generator_pb2
-import threading
-import time
+
 app = Flask(__name__)
-jwt_token = "eyJhbGciOiJIUzI1NiIsInN2ciI6IjMiLCJ0eXAiOiJKV1QifQ.eyJhY2NvdW50X2lkIjoxNDk3NjgwNDk3OCwibmlja25hbWUiOiJTYWNyZWQ5cjVVOUoiLCJub3RpX3JlZ2lvbiI6IklORCIsImxvY2tfcmVnaW9uIjoiSU5EIiwiZXh0ZXJuYWxfaWQiOiIyMjUzZGM1OTQwNjUzNGFmOWViNGJmMjEwODIyNzQ3MiIsImV4dGVybmFsX3R5cGUiOjgsInBsYXRfaWQiOjEsImNsaWVudF92ZXJzaW9uIjoiMS4xMDguMyIsImVtdWxhdG9yX3Njb3JlIjoxMDAsImlzX2VtdWxhdG9yIjp0cnVlLCJjb3VudHJ5X2NvZGUiOiJVUyIsImV4dGVybmFsX3VpZCI6MTE1NjAwMTYzMTQ2NSwicmVnX2F2YXRhciI6MTAyMDAwMDA3LCJzb3VyY2UiOjAsImxvY2tfcmVnaW9uX3RpbWUiOjE3NzI5MDMzNzUsImNsaWVudF90eXBlIjoyLCJzaWduYXR1cmVfbWQ1IjoiIiwidXNpbmdfdmVyc2lvbiI6MCwicmVsZWFzZV9jaGFubmVsIjoiIiwicmVsZWFzZV92ZXJzaW9uIjoiT0I1MiIsImV4cCI6MTc3NDgyODAwNn0.JXGlgE9ElP_4iBKp1jdrNMPC3asglQe_nz0wO6TluPc" 
-jwt_lock = threading.Lock()
+
+# Vercel memory mein token save rakhne ke liye dictionary
+jwt_tokens = {}
+
 def extract_token_from_response(data, region):
     if region == "IND":
         if data.get('status') in ['success', 'live']:
@@ -22,8 +23,8 @@ def extract_token_from_response(data, region):
         if data.get('status') == 'success':
             return data.get('token')
     return None
+
 def get_jwt_token_sync(region):
-    global jwt_token
     endpoints = {
         "IND": "https://jwtgenerater.vercel.app/token?uid=3828066210&password=C41B0098956AE7B79F752FCA873C747060C71D3C17FBE4794F5EB9BD71D4DA95",
         "BR": "https://tokenalljwt.onrender.com/api/oauth_guest?uid=3787481313&password=JlOivPeosauV0l9SG6gwK39lH3x2kJkO",
@@ -32,34 +33,25 @@ def get_jwt_token_sync(region):
         "NA": "https://tokenalljwt.onrender.com/api/oauth_guest?uid=3787481313&password=JlOivPeosauV0l9SG6gwK39lH3x2kJkO",
         "ME": "https://projects-fox-x-get-jwt.vercel.app/get?uid=3763606630&password=7FF33285F290DDB97D9A31010DCAA10C2021A03F27C4188A2F6ABA418426527C"
     } 
-    url = endpoints.get(region, endpoints["default"])
-    with jwt_lock:
-        try:
-            response = requests.get(url, timeout=10)
-            if response.status_code == 200:
-                data = response.json()
-                token = extract_token_from_response(data, region)
-                if token:
-                    jwt_token = token
-                    print(f"JWT Token for {region} updated successfully: {token[:50]}...")
-                    return jwt_token
-                else:
-                    print(f"Failed to extract token from response for {region}")
-            else:
-                print(f"Failed to get JWT token for {region}: HTTP {response.status_code}")
-        except Exception as e:
-            print(f"Request error for {region}: {e}")   
+    url = endpoints.get(region, endpoints["ME"])
+    try:
+        response = requests.get(url, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            token = extract_token_from_response(data, region)
+            if token:
+                jwt_tokens[region] = token
+                return token
+    except Exception as e:
+        print(f"Request error for {region}: {e}")   
     return None
+
 def ensure_jwt_token_sync(region):
-    global jwt_token
-    if not jwt_token:
-        print(f"JWT token for {region} is missing. Attempting to fetch a new one...")
+    # Agar token nahi hai, toh naya fetch karo
+    if region not in jwt_tokens:
         return get_jwt_token_sync(region)
-    return jwt_token
-def jwt_token_updater(region):
-    while True:
-        get_jwt_token_sync(region)
-        time.sleep(300)
+    return jwt_tokens[region]
+
 def get_api_endpoint(region):
     endpoints = {
         "IND": "https://client.ind.freefiremobile.com/GetPlayerPersonalShow",
@@ -70,8 +62,10 @@ def get_api_endpoint(region):
         "ME": "https://clientbp.ggblueshark.com/GetPlayerPersonalShow"
     }
     return endpoints.get(region, endpoints["ME"])
+
 key = "Yg&tc%DEuh6%Zc^8"
 iv = "6oyZDr22E3ychjM%"
+
 def encrypt_aes(hex_data, key, iv):
     key = key.encode()[:16]
     iv = iv.encode()[:16]
@@ -79,11 +73,12 @@ def encrypt_aes(hex_data, key, iv):
     padded_data = pad(bytes.fromhex(hex_data), AES.block_size)
     encrypted_data = cipher.encrypt(padded_data)
     return binascii.hexlify(encrypted_data).decode()
+
 def apis(idd, region):
-    global jwt_token    
     token = ensure_jwt_token_sync(region)
     if not token:
         raise Exception(f"Failed to get JWT token for region {region}")    
+    
     endpoint = get_api_endpoint(region)    
     headers = {
         'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 9; ASUS_Z01QD Build/PI)',
@@ -92,22 +87,19 @@ def apis(idd, region):
         'Authorization': f'Bearer {token}',
         'X-Unity-Version': '2018.4.11f1',
         'X-GA': 'v1 1',
-        'ReleaseVersion': 'OB48',
+        'ReleaseVersion': 'OB52',
         'Content-Type': 'application/x-www-form-urlencoded',
     }    
     try:
         data = bytes.fromhex(idd)
-        response = requests.post(
-            endpoint,
-            headers=headers,
-            data=data,
-            timeout=10
-        )
+        response = requests.post(endpoint, headers=headers, data=data, timeout=10)
         response.raise_for_status()
         return response.content.hex()
-    except requests.exceptions.RequestException as e:
-        print(f"API request to {endpoint} failed: {e}")
+    except requests.exceptions.RequestException:
+        # Agar request fail ho (jaise token expire hona), toh token delete kar do
+        jwt_tokens.pop(region, None)
         raise
+
 @app.route('/accinfo', methods=['GET'])
 def get_player_info():
     try:
@@ -115,31 +107,51 @@ def get_player_info():
         region = request.args.get('region', 'ME').upper()
         custom_key = request.args.get('key', key)
         custom_iv = request.args.get('iv', iv)
+        
         if not uid:
             return jsonify({"error": "UID parameter is required"}), 400
-        threading.Thread(target=jwt_token_updater, args=(region,), daemon=True).start()
+        
         message = uid_generator_pb2.uid_generator()
         message.saturn_ = int(uid)
         message.garena = 1
         protobuf_data = message.SerializeToString()
         hex_data = binascii.hexlify(protobuf_data).decode()
+        
         encrypted_hex = encrypt_aes(hex_data, custom_key, custom_iv)
-        api_response = apis(encrypted_hex, region) 
+        
+        try:
+            api_response = apis(encrypted_hex, region) 
+        except Exception:
+            # Retry ek baar agar token clear hua tha
+            api_response = apis(encrypted_hex, region)
+
         if not api_response:
             return jsonify({"error": "Empty response from API"}), 400
+        
         message = AccountPersonalShowInfo()
         message.ParseFromString(bytes.fromhex(api_response)) 
         result = MessageToDict(message)
-        result['Owners'] = ['@XIZBLACK']
-        return jsonify(result)
+        
+        # Sirf zaroori details filter karna
+        basic_info = result.get('basicInfo', {})
+        filtered_result = {
+            "Name": basic_info.get("nickname", "Unknown"),
+            "Account ID": basic_info.get("accountId", uid),
+            "Level": basic_info.get("level", 0),
+            "Region": basic_info.get("region", region)
+        }
+        
+        return jsonify(filtered_result)
+        
     except ValueError:
         return jsonify({"error": "Invalid UID format"}), 400
     except Exception as e:
         print(f"Error processing request: {e}")
         return jsonify({"error": f"Failure to process the data: {str(e)}"}), 500
+
 @app.route('/favicon.ico')
 def favicon():
     return '', 404
+
 if __name__ == "__main__":
-    ensure_jwt_token_sync("default")
     app.run(host="0.0.0.0", port=5552)
